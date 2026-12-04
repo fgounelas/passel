@@ -30,21 +30,31 @@ MAX_CHARS = 500_000
 PANE = re.compile(r'[A-Za-z0-9:._-]{1,100}')
 
 
-def display_message(event, offset):
+def display_message(event, offset, session=None):
     if event.get('type') in ('user', 'assistant', 'queue-operation'):
         return claude.display_message(event, offset)
-    # Canonical response items only: event_msg may duplicate the same text.
     item = event.get('payload', {})
-    if event.get('type') != 'response_item' or item.get('type') != 'message':
-        return None
-    role = item.get('role')
-    if role not in ('assistant', 'user'):
-        return None
-    if item.get('phase') not in (None, 'commentary', 'final', 'final_answer') or item.get('channel') not in (None, 'commentary', 'final'):
+    if (event.get('type') == 'event_msg' and item.get('type') == 'item_completed'
+            and session and item.get('thread_id') == session):
+        # Codex stores replies to a pending asynchronous request here only.
+        # Other completed items can duplicate canonical messages or be internal.
+        item = item.get('item', {})
+        if item.get('type') != 'AgentMessage' or item.get('delivery') != 'async' or item.get('phase') != 'final_answer':
+            return None
+        role = 'assistant'
+        text_types = ('Text',)
+    elif event.get('type') == 'response_item' and item.get('type') == 'message':
+        role = item.get('role')
+        if role not in ('assistant', 'user'):
+            return None
+        if item.get('phase') not in (None, 'commentary', 'final', 'final_answer') or item.get('channel') not in (None, 'commentary', 'final'):
+            return None
+        text_types = ('input_text', 'output_text')
+    else:
         return None
     content = item.get('content', [])
     text = '\n'.join(c['text'] for c in content if isinstance(c, dict)
-                     and c.get('type') in ('input_text', 'output_text') and isinstance(c.get('text'), str))
+                     and c.get('type') in text_types and isinstance(c.get('text'), str))
     if not text.strip():
         return None
     # Known CLI-injected context is encoded as user text, not human input.
@@ -67,7 +77,7 @@ class Reader:
         self.earlier = False
         self.activity = Activity()
 
-    def update(self):
+    def update(self, session=None):
         with open_transcript(self.path) as f:
             info = transcript_info(f)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
@@ -102,7 +112,7 @@ class Reader:
                 try:
                     event = json.loads(line)
                     self.activity.update(event)
-                    message = display_message(event, start)
+                    message = display_message(event, start, session)
                 except (ValueError, TypeError, AttributeError):
                     continue
                 if message:
@@ -354,7 +364,7 @@ def collect(readers):
             reader = readers.setdefault(path, Reader(path)) if path is not None else None
             if reader:
                 reader.path = path  # Same logical root may now include a new continuation.
-            messages = reader.update() if reader else []
+            messages = reader.update(session) if reader else []
             atomic_json(CACHE / (key + '.json'), {'session': session, 'observedAt': time.time(),
                         'messages': messages, 'earlier': reader.earlier if reader else False,
                         'awaitingFirstMessage': reader is None,

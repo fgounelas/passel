@@ -9,7 +9,7 @@ from replies import ReplyError
 PAGE = 40
 
 
-def read_history(path, direction, cursor, query=None):
+def read_history(path, direction, cursor, query=None, *, session=None):
     with open_transcript(path) as f:
         info = transcript_info(f)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
@@ -46,7 +46,7 @@ def read_history(path, direction, cursor, query=None):
                 continue
             last_complete = f.tell()
             try:
-                message = display_message(json.loads(line), offset)
+                message = display_message(json.loads(line), offset, session)
             except (ValueError, TypeError, AttributeError):
                 continue
             if message and (direction != 'search' or query.casefold() in message['text'].casefold()) and (direction != 'prompt' or message['role'] == 'user'):
@@ -64,7 +64,7 @@ def read_history(path, direction, cursor, query=None):
         if direction == 'prompt' and messages:
             # Find the nearest prompt without letting dense assistant output
             # shrink backwards progress to an overlapping forty-message page.
-            return read_history(path, 'after', int(messages[-1]['id']))
+            return read_history(path, 'after', int(messages[-1]['id']), session=session)
         before = int(messages[0]['id']) if messages else start
         after = last_message_end if messages else max(start, last_complete)
         return {'messages': messages, 'before': before, 'after': after,
@@ -87,4 +87,4 @@ def history_request(body, discover):
     current = discover().get(pane)
     if not current or current[1] != session or current[0] is None:
         raise ReplyError(409, 'The conversation changed. Return to latest messages.')
-    return {'session': session, **read_history(current[0], body['direction'], body['cursor'], body.get('query'))}
+    return {'session': session, **read_history(current[0], body['direction'], body['cursor'], body.get('query'), session=session)}

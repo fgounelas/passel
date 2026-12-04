@@ -2,7 +2,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from collector import display_message
+from bookmarks import Bookmarks, bookmark_request
+from collector import Reader
 from history import history_request, read_history
 from replies import ReplyError
 from unittest.mock import patch
@@ -88,6 +89,39 @@ class History(unittest.TestCase):
             self.assertEqual(read_history(path, 'start', 0)['messages'][0]['text'],
                              'The example bound is sharp.')
             self.assertEqual(len(read_history(path, 'search', 0, 'bound is sharp')['messages']), 1)
+
+    def test_completed_codex_async_reply_in_live_history_search_and_bookmarks(self):
+        session = '00000000-0000-0000-0000-000000000001'
+        other = '00000000-0000-0000-0000-000000000002'
+        reply = 'The sample calculation is complete.'
+        item = {'type': 'AgentMessage', 'phase': 'final_answer', 'delivery': 'async',
+                'content': [{'type': 'Text', 'text': reply}]}
+        def completed(message, thread=session):
+            return {'type': 'event_msg', 'payload': {'type': 'item_completed', 'thread_id': thread, 'item': message}}
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'rollout.jsonl'
+            normal = 'I will check the sample calculation.'
+            records = [event('Status update', 'user'), event(normal),
+                       completed({**item, 'phase': 'commentary', 'delivery': 'sync',
+                                  'content': [{'type': 'Text', 'text': normal}]}),
+                       completed({**item, 'phase': 'commentary'}),
+                       completed(item, other),
+                       completed({**item, 'type': 'SubAgentActivity'}),
+                       completed(item)]
+            path.write_text(''.join(json.dumps(record) + '\n' for record in records))
+            live = Reader(path).update(session)
+            self.assertEqual([(m['role'], m['text']) for m in live],
+                             [('user', 'Status update'), ('assistant', normal), ('assistant', reply)])
+            discover = lambda: {'pane': (path, session)}
+            body = {'operation': 'history', 'pane': 'pane', 'session': session, 'direction': 'start', 'cursor': 0}
+            self.assertEqual(history_request(body, discover)['messages'], live)
+            self.assertEqual(history_request({**body, 'direction': 'search', 'query': 'is complete'},
+                                             discover)['messages'], live[-1:])
+            store = Bookmarks(Path(d) / 'state/bookmarks.sqlite')
+            bookmark_request({'operation': 'bookmarks', 'action': 'add', 'pane': 'pane',
+                              'session': session, 'message': live[-1]['id']}, discover, store)
+            self.assertEqual([m['text'] for m in store.list(session)['pins']], [reply])
 
     def test_unmatched_sessions_never_read_files(self):
         body = {'operation': 'history', 'pane': 'w1:p1', 'session': 'id', 'direction': 'start', 'cursor': 0}

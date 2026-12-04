@@ -24,6 +24,7 @@ an existing cron heartbeat; it must not restart agent sessions during updates.
 ## Behaviour
 
 - Show canonical human and assistant messages, including commentary and final answers.
+- Preserve Codex's completed asynchronous replies in the active conversation.
 - Include Claude's explicitly marked visible progress updates, even when their
   text is stored in a thinking block (`thinkingDisplay: updates`).
 - Exclude tool output, reasoning, injected context and worker notifications.

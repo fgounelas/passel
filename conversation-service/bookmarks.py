@@ -68,7 +68,7 @@ class Bookmarks:
             db.execute('DELETE FROM bookmarks WHERE session=? AND message=?', (session, message))
 
 
-def read_message(path, message_id):
+def read_message(path, message_id, session=None):
     from collector import display_message, MAX_LINE
     with open_transcript(path) as f:
         info = transcript_info(f)
@@ -82,7 +82,7 @@ def read_message(path, message_id):
         line = f.readline(MAX_LINE + 1)
         if len(line) > MAX_LINE or not line.endswith(b'\n'):
             raise ReplyError(400, 'Invalid message record.')
-        message = display_message(json.loads(line), offset)
+        message = display_message(json.loads(line), offset, session)
         if not message:
             raise ReplyError(400, 'Only conversation questions and responses can be bookmarked.')
         return message
@@ -112,7 +112,7 @@ def bookmark_request(body, discover, store):
         current = discover().get(pane)
         if not current or current[1] != session or current[0] is None:
             raise ReplyError(409, 'The conversation changed. Refresh before bookmarking.')
-        store.add(session, read_message(current[0], message))
+        store.add(session, read_message(current[0], message, session))
     else:
         store.remove(session, message)
     return {'status': 'saved'}
