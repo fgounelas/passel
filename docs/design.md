@@ -299,6 +299,7 @@ actual visual verification when reporting results.
   access checks. Recognize explicit Markdown links and plain workspace/project
   paths; preserve code blocks and math. Resolve relative runtime paths only on
   click, and offer workspace choices for ambiguous matches.
+  In Pharos verifier runs, Files exposes only the `verification.json` report.
 
 - Local conversation links offer Open in viewer, Reveal in Files and Copy link through the
   shared context menu, including Shift+F10 keyboard access. Reveal expands and

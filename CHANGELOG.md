@@ -13,7 +13,9 @@
 
 ### Fixed
 
+- Open Pharos manuscript drafts, review notes and verified-proof summaries in Files.
 - Show Codex's asynchronous replies in Conversation, including in history, search and bookmarks.
+- Open Pharos verification reports linked from Conversation in the document viewer.
 - Open Pharos worker assignment links in Files. The worker tree exposes only `TASK.md` assignments.
 - Show the reported reset time under each Claude usage meter.
 - Show refresh progress and results in the usage window. Keep the last reading marked stale when a check fails.

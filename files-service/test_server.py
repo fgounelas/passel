@@ -279,6 +279,80 @@ class FileTests(unittest.TestCase):
         finally:
             files.close()
 
+    def test_pharos_manuscript_outputs_are_browsable_without_runtime_state(self):
+        project = self.root / 'project'
+        public = ['VERIFIED_PROOFS.md', 'manuscripts/COMPARISON.md', 'manuscripts/draft.pdf',
+                  'manuscripts/draft/paper.pdf', 'manuscripts/draft/src/sections/result.tex',
+                  'manuscripts/draft/src/references.bib', 'manuscripts/draft/audit/proof.md',
+                  'manuscripts/draft/planning/outline.tex', 'manuscripts/draft/build/main.pdf',
+                  'manuscripts/draft/pharos/run.pdf', 'manuscripts/draft/pharos/src/result.tex']
+        private = ['manuscripts/draft/auth.json', 'manuscripts/draft/build/main.log',
+                   'manuscripts/draft/build/temporary/note.md',
+                   'manuscripts/draft/pharos/verifier/note.md',
+                   'manuscripts/draft/src/runtime/note.md', 'manuscripts/runtime/src/note.md',
+                   'manuscripts/draft/other/note.md']
+        for path in public + private:
+            file = project / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text('fixture')
+        (project / 'manuscripts/draft/src/alias.tex').symlink_to(self.root / 'secret.md')
+        files = Files({'danus': str(self.root), 'pharos': str(self.root)})
+        self.addCleanup(files.close)
+        prefix = 'pharos/runtime/projects/project/'
+        for path in public:
+            folder, name = (prefix + path).rsplit('/', 1)
+            self.assertIn(name, [entry['name'] for entry in files.listing('work', folder)])
+            with os.fdopen(files.open('work', prefix + path)) as opened:
+                self.assertEqual(opened.read(), 'fixture')
+        for path in private + ['manuscripts/draft/src/alias.tex']:
+            with self.subTest(path=path), self.assertRaises((ValueError, OSError)):
+                files.open('work', prefix + path)
+        results = files.search('work', '.')['entries']
+        self.assertEqual({row['path'] for row in results if row['path'].startswith(prefix + 'manuscripts/')},
+                         {prefix + path for path in public if path.startswith('manuscripts/')})
+        for path in ('VERIFIED_PROOFS.md', 'manuscripts/draft/paper.pdf'):
+            with self.assertRaises(ValueError):
+                files.open('danus', 'project/' + path)
+
+    def test_pharos_verifier_exposes_only_run_verification_reports(self):
+        verifier = self.root / 'project' / 'verifier'
+        run = verifier / 'runs' / 'sample-run'
+        run.mkdir(parents=True)
+        report = b'{"verdict": "accepted"}\n'
+        (run / 'verification.json').write_bytes(report)
+        for file in ('private.md', 'private.json', 'transcript.jsonl'):
+            (run / file).write_text('private')
+        (run / 'scratch').mkdir()
+        (verifier / 'private').mkdir()
+        (run.parent / 'private.md').write_text('private')
+        (run.parent / 'symlink-run').symlink_to(run, target_is_directory=True)
+        (run.parent / 'symlink-report').mkdir()
+        (run.parent / 'symlink-report/verification.json').symlink_to(run / 'verification.json')
+        (run.parent / 'directory-report/verification.json').mkdir(parents=True)
+        files = Files({'danus': str(self.root), 'pharos': str(self.root)})
+        self.addCleanup(files.close)
+        project = 'pharos/runtime/projects/project'
+        prefix = project + '/verifier'
+        self.assertIn('verifier', [entry['name'] for entry in files.listing('work', project)])
+        self.assertEqual([entry['name'] for entry in files.listing('work', prefix)], ['runs'])
+        self.assertEqual([entry['name'] for entry in files.listing('work', prefix + '/runs')],
+                         ['directory-report', 'sample-run', 'symlink-report'])
+        self.assertEqual([entry['name'] for entry in files.listing('work', prefix + '/runs/sample-run')],
+                         ['verification.json'])
+        path = prefix + '/runs/sample-run/verification.json'
+        with os.fdopen(files.open('work', path), 'rb') as opened:
+            self.assertEqual(opened.read(), report)
+        self.assertEqual([entry['path'] for entry in files.search('work', 'verification.json')['entries']], [path])
+        for hidden in ('private', 'runs/private.md', 'runs/sample-run/private.md', 'runs/sample-run/private.json',
+                       'runs/sample-run/scratch', 'runs/symlink-run/verification.json',
+                       'runs/symlink-report/verification.json', 'runs/directory-report/verification.json'):
+            with self.subTest(path=hidden), self.assertRaises((ValueError, OSError)):
+                files.open('work', prefix + '/' + hidden)
+        with self.assertRaises(ValueError):
+            files.listing('work', path)
+        with self.assertRaises(ValueError):
+            files.open('danus', 'project/verifier/runs/sample-run/verification.json')
+
     def test_problem_document_rejects_symlinks_special_files_and_directory_aliases(self):
         path = self.root / 'project' / 'PROBLEM.md'
         for kind in ['symlink', 'fifo', 'directory']:

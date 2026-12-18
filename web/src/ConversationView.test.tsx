@@ -440,6 +440,33 @@ it("offers Reveal in Files from the file-link context menu", async () => {
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+it("opens Markdown and wrapped Pharos verification report references in the viewer", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { ConversationFileContext } = await import("./ConversationFileLink");
+  const open = vi.fn();
+  const folder = "runtime/projects/sample/verifier/runs/sample-run";
+  const report = `${folder}/verification.json`;
+  const fetcher = vi.fn(async (url: string) => {
+    const path = new URL(url, "https://test").searchParams.get("path");
+    return new Response(JSON.stringify(url.includes("/list?") ?
+      {entries: path === `pharos/${folder}` ? [{name: "verification.json", directory: false}] : []} :
+      {status: "ok", session: "one", messages: [{id: "1", role: "assistant", text:
+        `[Verified result](${report}). See (${report.replace("/verification.json", "/\n  verification.json")}). [Other file](${folder}/private.json).`}]}));
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ConversationFileContext.Provider value={open}><ConversationView paneId="pane" /></ConversationFileContext.Provider>));
+    const links = [...host.querySelectorAll("a")];
+    expect(links).toHaveLength(2);
+    expect(links[0].textContent).toBe("Verified result");
+    expect(host.textContent).toContain("Other file");
+    for (const link of links) await act(async () => link.click());
+    expect(open.mock.calls).toEqual([[`pharos/${report}`], [`pharos/${report}`]]);
+  } finally { await act(async () => root.unmount()); }
+});
+
 it("replaces transient command output, renders it as text, and clears it on turn completion", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.useFakeTimers();
   let activity: {id: string; command: string; output: string} | null = {id: "1", command: "first command", output: "old output"};

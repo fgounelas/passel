@@ -23,9 +23,13 @@ from cli_setup import CliSetup
 from urllib.parse import parse_qs, quote, urlsplit
 
 OUTPUTS = {'paper', 'papers', 'facts', 'report', 'reports', 'notes', 'plans', 'ops', 'audits', 'advisories', 'research', 'literature', 'imports'}
-PHAROS_OUTPUTS = OUTPUTS | {'human_report', 'worker_report', 'checkpoints', 'materials', 'expert_guidance', 'workers'}
+PHAROS_OUTPUTS = OUTPUTS | {'human_report', 'worker_report', 'checkpoints', 'materials', 'expert_guidance', 'workers', 'verifier', 'manuscripts'}
+VERIFICATION_REPORT = 'verification.json'
 EXTENSIONS = {'.pdf', '.tex', '.md'}
 EXTENSIONS_WITH_TEXT = EXTENSIONS | {'.txt'}
+MANUSCRIPT_EXTENSIONS = EXTENSIONS | {'.bib'}
+MANUSCRIPT_SECTIONS = {'src', 'audit', 'planning'}
+MANUSCRIPT_INTERNAL_DIRS = {'runtime', 'verifier', 'workers', 'subagents', 'tmp', 'logs', 'node_modules'}
 LEAN_EXTENSIONS = EXTENSIONS | {'.lean', '.txt'}
 LEAN_PROJECT_FILES = {'lakefile.toml', 'lake-manifest.json', 'lean-toolchain'}
 LEAN_EXCLUDED_DIRS = {'build', 'dist', 'target', 'node_modules', 'vendor', 'packages', 'cache'}
@@ -80,7 +84,7 @@ def run_record(name):
 
 
 def project_document(name, workspace=None):
-    return name == 'PROBLEM.md' or run_record(name) or (workspace == 'pharos' and name == 'ROUTES.md')
+    return name == 'PROBLEM.md' or run_record(name) or (workspace == 'pharos' and name in ('ROUTES.md', 'VERIFIED_PROOFS.md'))
 
 
 def output_directories(workspace):
@@ -88,7 +92,33 @@ def output_directories(workspace):
 
 
 def output_extensions(parts):
+    if parts[1:2] == ['verifier']:
+        return {'.json'}
+    if parts[1:2] == ['manuscripts']:
+        return MANUSCRIPT_EXTENSIONS
     return EXTENSIONS_WITH_TEXT if len(parts) >= 2 and parts[1] in ('literature', 'imports') else EXTENSIONS
+
+
+def manuscript_path(parts, directory):
+    suffix = PurePosixPath(parts[-1]).suffix.lower()
+    if len(parts) >= 3 and parts[2] in MANUSCRIPT_INTERNAL_DIRS:
+        return False
+    if len(parts) <= 3:
+        return directory or (len(parts) == 3 and suffix in MANUSCRIPT_EXTENSIONS)
+    section = parts[3]
+    if len(parts) == 4:
+        return section in MANUSCRIPT_SECTIONS | {'build', 'pharos'} if directory else suffix in MANUSCRIPT_EXTENSIONS
+    if section == 'build':
+        return not directory and len(parts) == 5 and suffix == '.pdf'
+    if section == 'pharos':
+        if len(parts) == 5:
+            return parts[4] == 'src' if directory else suffix in MANUSCRIPT_EXTENSIONS
+        if parts[4] != 'src':
+            return False
+    elif section not in MANUSCRIPT_SECTIONS:
+        return False
+    folders = parts[4:] if directory else parts[4:-1]
+    return not MANUSCRIPT_INTERNAL_DIRS.intersection(folders) and (directory or suffix in MANUSCRIPT_EXTENSIONS)
 
 
 def workflow_directory(name):
@@ -119,6 +149,11 @@ def components(path, output_scope=True, workspace=None):
                     or (len(parts) >= 3 and not worker_name(parts[2]))
                     or (len(parts) == 4 and parts[3] != 'TASK.md')):
                 raise ValueError('Not a worker assignment')
+        elif parts[1] == 'verifier':
+            if (workspace != 'pharos' or len(parts) > 5
+                    or (len(parts) >= 3 and parts[2] != 'runs')
+                    or (len(parts) == 5 and parts[4] != VERIFICATION_REPORT)):
+                raise ValueError('Not a verification report')
         elif parts[1] == 'fact_graph':
             if len(parts) >= 3 and parts[2] != 'facts':
                 raise ValueError('Not a facts directory')
@@ -257,6 +292,10 @@ class Files:
         parts = components(path, output_scope=root != 'lean', workspace=root)
         if root == 'pharos' and parts[1:2] == ['workers'] and directory != (len(parts) < 4):
             raise ValueError('Not a worker assignment')
+        if root == 'pharos' and parts[1:2] == ['verifier'] and directory != (len(parts) < 5):
+            raise ValueError('Not a verification report')
+        if root == 'pharos' and parts[1:2] == ['manuscripts'] and not manuscript_path(parts, directory):
+            raise ValueError('Not a manuscript output')
         if root == 'lean' and not lean_path(parts, directory):
             raise ValueError('Not a Lean source or document')
         if root != 'lean' and directory and len(parts) == 2 and project_document(parts[1], root):
@@ -349,6 +388,14 @@ class Files:
                         (depth == 2 and not (directory and worker_name(entry.name))) or
                         (depth == 3 and not (stat.S_ISREG(info.st_mode) and entry.name == 'TASK.md'))
                     ):
+                        continue
+                    if parts[1:2] == ['verifier'] and (
+                        (depth == 2 and not (directory and entry.name == 'runs')) or
+                        (depth == 3 and not directory) or
+                        (depth == 4 and not (stat.S_ISREG(info.st_mode) and entry.name == VERIFICATION_REPORT))
+                    ):
+                        continue
+                    if parts[1:2] == ['manuscripts'] and not manuscript_path([*parts, entry.name], directory):
                         continue
                     if depth >= 2 and not directory and (
                         not stat.S_ISREG(info.st_mode) or PurePosixPath(entry.name).suffix.lower() not in output_extensions(parts)

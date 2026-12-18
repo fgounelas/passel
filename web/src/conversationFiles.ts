@@ -1,11 +1,13 @@
 import type { Root, RootContent, Element } from "hast";
 import { outputJson, type OutputEntry } from "./projectFiles";
 
+const verificationReport = /^(?:pharos\/)?runtime\/projects\/[^/]+\/verifier\/runs\/[^/]+\/verification\.json$/;
+
 export function localFilePath(value: string): string | null {
   let path: string;
   try { path = decodeURIComponent(value).replace(/(?:#L?\d+(?:-L?\d+)?|:\d+(?::\d+)?)$/, ""); } catch { return null; }
   path = path.replace(/^file:\/\//, "").replace(/^(?:~|\/home\/[^/]+)\/work\//, "").replace(/^\.\//, "");
-  if (path.length > 2000 || !/\.(md|tex|pdf)$/i.test(path) || /[\s\\?#]/.test(path) || [...path].some(c => c.charCodeAt(0) < 32) ||
+  if (path.length > 2000 || (!/\.(md|tex|pdf)$/i.test(path) && !verificationReport.test(path)) || /[\s\\?#]/.test(path) || [...path].some(c => c.charCodeAt(0) < 32) ||
     path.split("/").some(part => !part || part.startsWith("."))) return null;
   return /^(?:runtime\/projects\/|[^/:]+\/)/.test(path) ? path : null;
 }
@@ -15,7 +17,7 @@ export function localFilePath(value: string): string | null {
 export function conversationFiles() {
   return (tree: Root) => {
     let remaining = 100;
-    const pattern = /(?:file:\/\/)?(?:~\/work\/|\/home\/[^/\s]+\/work\/)[\w.-]+\/(?:[\w./-]|(?<=[/-])\n[ \t]*)+?\.(?:md|tex|pdf)(?:#L?\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?![\w])|(?:file:\/\/)?(?:~\/work\/|\/home\/[^/\s]+\/work\/|\.\/)?(?:[\w.-]+\/)?runtime\/projects\/(?:[\w./-]|(?<=[/-])\n[ \t]*)+?\.(?:md|tex|pdf)(?:#L?\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?![\w])|(?:~\/work\/)?uploads\/[\w.-]+\.(?:md|tex|pdf)(?![\w])/gi;
+    const pattern = /(?:file:\/\/)?(?:~\/work\/|\/home\/[^/\s]+\/work\/)[\w.-]+\/(?:[\w./-]|(?<=[/-])\n[ \t]*)+?\.(?:md|tex|pdf)(?:#L?\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?![\w])|(?:file:\/\/)?(?:~\/work\/|\/home\/[^/\s]+\/work\/|\.\/)?(?:[\w.-]+\/)?runtime\/projects\/(?:[\w./-]|(?<=[/-])\n[ \t]*)+?(?:\.(?:md|tex|pdf)|verification\.json)(?:#L?\d+(?:-L?\d+)?|:\d+(?::\d+)?)?(?![\w])|(?:~\/work\/)?uploads\/[\w.-]+\.(?:md|tex|pdf)(?![\w])/gi;
     function visit(parent: Root | Element) {
       if (parent.type === "element" && (["a", "pre"].includes(parent.tagName) || String(parent.properties.className ?? "").includes("katex"))) return;
       parent.children = (parent.children as RootContent[]).flatMap<RootContent>(child => {
@@ -45,7 +47,8 @@ export async function resolveConversationFile(reference: string, signal: AbortSi
   if (!path) throw new Error("Unsupported file reference.");
   const list = (folder: string) => outputJson<{entries: OutputEntry[]}>(`list?${new URLSearchParams({root: "work", path: folder})}`, signal);
   const candidates = path.startsWith("runtime/projects/") ?
-    (await list("")).entries.filter(e => e.directory && e.name !== "uploads").slice(0, 32).map(e => `${e.name}/${path}`) : [path];
+    verificationReport.test(path) ? [`pharos/${path}`] :
+      (await list("")).entries.filter(e => e.directory && e.name !== "uploads").slice(0, 32).map(e => `${e.name}/${path}`) : [path];
   const found: string[] = [];
   // Click-only, bounded directory lookups; no recursive search or file downloads.
   for (const candidate of candidates) {

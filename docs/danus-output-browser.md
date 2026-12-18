@@ -22,6 +22,12 @@ Pharos views also include reports, checkpoints, materials, guidance, `ROUTES.md`
 and worker assignments at `workers/<worker>/TASK.md`. Other worker files stay hidden.
 Workflow credentials and unrelated runtime state stay excluded.
 
+Pharos projects expose `VERIFIED_PROOFS.md` and manuscript PDFs, TeX and BibTeX
+sources, and Markdown notes under `manuscripts/`. Draft review and planning
+documents appear under their manuscript. Generated build files are limited to
+PDFs. Nested Pharos draft folders expose documents and `src/`. Verifier reports
+appear at `verifier/runs/<run>/verification.json`.
+
 PDF uses bundled PDF.js with bounded canvas rendering. Markdown supports GFM and
 KaTeX without raw HTML or remote image loading. TeX shows complete source and can
 open a matching PDF. Known code/data formats show escaped source; unknown formats
